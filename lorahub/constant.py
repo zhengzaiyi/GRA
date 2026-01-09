@@ -245,12 +245,12 @@ def get_subtask2lora_module(task_type: str, subdirs: List[str]):
 
 
 if __name__ == "__main__":
-    BASE_MODEL = "google/flan-t5-large"  # 所有 LoRA 都基于同一个 backbone
+    BASE_MODEL = "google/flan-t5-large"  # All LoRA modules are based on the same backbone
     CACHE_DIR = "./cached_lora_models/lorahub"
 
     os.makedirs(CACHE_DIR, exist_ok=True)
-
-    # 预加载 base model 和 tokenizer，只加载一次
+    
+    # Preload base model and tokenizer only once
     base_model = AutoModelForSeq2SeqLM.from_pretrained(BASE_MODEL, cache_dir=CACHE_DIR)
     tokenizer = AutoTokenizer.from_pretrained(BASE_MODEL, cache_dir=CACHE_DIR)
 

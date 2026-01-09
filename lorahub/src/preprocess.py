@@ -89,7 +89,7 @@ class RotPreprocessor(BasePreprocessor):
         assert W_A1.shape == W_A2.shape, f"Shape mismatch: {W_A1.shape} vs {W_A2.shape}"
         assert W_B1.shape == W_B2.shape, f"Shape mismatch: {W_B1.shape} vs {W_B2.shape}"
         
-        # 保存原始权重的范数以便后续归一化
+        # Save the norms of the original weights for later normalization
         orig_A_norm = torch.norm(W_A1)
         orig_B_norm = torch.norm(W_B1)
         
@@ -113,11 +113,11 @@ class RotPreprocessor(BasePreprocessor):
         elif args.A_only:
             R = torch.linalg.lstsq(W_A2.T, W_A1.T).solution.T
         else:
-            # 改进的联合求解：添加正则化以提高数值稳定性
+            # Improved joint solution: add regularization to improve numerical stability
             A_matrix = torch.cat([W_B1, W_A2.T], dim=0)
             b_matrix = torch.cat([W_B2, W_A1.T], dim=0)
             
-            # 添加微小的正则化项以提高数值稳定性
+            # Add a small regularization term to improve numerical stability
             reg_strength = 1e-6
             ATA = A_matrix.T @ A_matrix
             ATb = A_matrix.T @ b_matrix
@@ -157,7 +157,7 @@ class RotPreprocessorTrainer(RotPreprocessor):
         lora_dim: int, 
         LoRAs: List[Dict[str, torch.Tensor]] = None, 
         anchor_id: int = 0,
-        init_args = None,  # 用于初始化旋转矩阵的args（包含B_only, A_only等）
+        init_args = None,  # Args for initializing rotation matrices (including B_only, A_only, etc.)
         loss_fn: str = "mse_loss",
         **kwargs
     ):
@@ -166,7 +166,7 @@ class RotPreprocessorTrainer(RotPreprocessor):
             "mse_loss": self.mse_loss,
             "pull_push_loss": self.pull_push_loss,
         }
-        # 排序以确保和 rotate_model 中的顺序一致
+        # Sort to ensure the same order as in rotate_model
         lora_list = sorted(lora_list)
         self.lora2id = {lora: i for i, lora in enumerate(lora_list)}
         self.layer2id = {layer: i for i, layer in enumerate(layer_list)}
@@ -178,7 +178,7 @@ class RotPreprocessorTrainer(RotPreprocessor):
         self.lora_dim = lora_dim
         self.LoRAs = LoRAs
         self.anchor_id = anchor_id
-        # 初始化旋转矩阵：使用正交解（SVD）初始化
+        # Initialize rotation matrices using the orthogonal solution (SVD)
         self.Rs = nn.ParameterDict()
         if LoRAs is not None:
             self._initialize_optimal_rotations(LoRAs, anchor_id, args=init_args)
@@ -190,7 +190,7 @@ class RotPreprocessorTrainer(RotPreprocessor):
             #         device = first_lora[self.layer_list[0]].device
             # self._initialize_random_rotations(device=device)
         else:
-            # 如果没有数据，至少用单位矩阵初始化而不是随机矩阵
+            # If no data is provided, at least use identity matrices instead of random ones
             for layer in self.layer_list:
                 for lora in self.lora_list:
                     key = f"{self.lora2id[lora]}_{self.layer2id[layer]}"
@@ -203,17 +203,17 @@ class RotPreprocessorTrainer(RotPreprocessor):
         
         self.optimizer = torch.optim.Adam(self.parameters(), lr=1e-5)
     def _initialize_random_rotations(self, device="cpu"):
-        """使用随机正交矩阵初始化旋转矩阵"""
+        """Initialize rotation matrices with random orthogonal matrices"""
         for layer in self.layer_list:
             for lora in self.lora_list:
                 if self.lora2id[lora] == self.anchor_id:
                     continue
                 key = f"{self.lora2id[lora]}_{self.layer2id[layer]}"
-                # 生成随机正交矩阵
+                # Generate a random orthogonal matrix
                 R = torch.linalg.qr(torch.randn(self.lora_dim, self.lora_dim, device=device))[0]
                 self.Rs[key] = nn.Parameter(R, requires_grad=True)
     def _initialize_optimal_rotations(self, LoRAs, anchor_id: int, args=None):
-        """使用正交解（SVD）初始化旋转矩阵"""
+        """Initialize rotation matrices using orthogonal solution (SVD)"""
         anchor_lora = LoRAs[self.id2lora[anchor_id]]
         
         for i, lora_name in enumerate(self.lora_list):
@@ -260,7 +260,7 @@ class RotPreprocessorTrainer(RotPreprocessor):
             self.similarity_matrices[self.layer2id[layer_key]] = similarity_batch
 
     def _pretrain_rotations(self, anchor_id: int, args, num_steps: int = 100):
-        """对旋转矩阵进行预训练以进一步优化"""
+        """Pre-train rotation matrices for further optimization"""
         print(f"🔄 Pre-training rotation matrices for {num_steps} steps...")
         
         for step in range(num_steps):
@@ -347,7 +347,7 @@ class RotPreprocessorTrainer(RotPreprocessor):
         total_loss = 0
         
         
-        for layer_key in self.layer_list:
+            for layer_key in self.layer_list:
             local_B_key = layer_key.replace('lora_A', 'lora_B')
             
             # Stack parameters for all non-anchor LoRAs
@@ -355,7 +355,7 @@ class RotPreprocessorTrainer(RotPreprocessor):
             local_B_batch = torch.stack([self.LoRAs[self.id2lora[i]][local_B_key] for i in batch_indices])
             R_batch = torch.stack([self.Rs[f"{i}_{self.layer2id[layer_key]}"] for i in batch_indices])
             
-            # Batch rotation - 统一使用与NonOrthoRot_AB相同的方法
+            # Batch rotation - use the same method as in NonOrthoRot_AB
             rotated_B_batch = torch.bmm(local_B_batch, R_batch)
             R_inv_batch = torch.linalg.inv(R_batch)
             rotated_A_batch = torch.bmm(R_inv_batch, local_A_batch)

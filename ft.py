@@ -28,44 +28,44 @@ glue_tasks = [
 ]
 
 def evaluate_with_masking(model, dataloader, device, task_name, num_labels):
-    """评估函数，支持logit masking"""
+    """Evaluation function with logit masking support"""
     model.eval()
     all_predictions = []
     all_labels = []
     
     with torch.no_grad():
         for batch in tqdm(dataloader, desc="Evaluating"):
-            # 将批次数据移到设备
+            # Move batch data to device
             input_ids = batch["input_ids"].to(device)
             attention_mask = batch["attention_mask"].to(device)
             labels = batch["labels"].to(device)
             
-            # 前向传播
+            # Forward pass
             outputs = model(input_ids=input_ids, attention_mask=attention_mask)
             logits = outputs.logits
             
-            # Mask掉不需要的logit位置
-            # 对于只需要num_labels个标签的任务，mask掉超出的位置
+            # Mask out unnecessary logit positions
+            # For tasks that only need num_labels labels, mask out positions beyond this range
             if num_labels < MAX_NUM_LABELS:
                 logits[:, num_labels:] = -1e10
             
-            # 获取预测结果
+            # Get prediction results
             if task_name == "stsb":
-                # 回归任务，直接取第一个输出
+                # Regression task: directly take the first output
                 predictions = logits[:, 0].cpu().numpy()
             else:
-                # 分类任务，取argmax（只在有效的标签范围内）
+                # Classification task: take argmax (only within the valid label range)
                 predictions = logits[:, :num_labels].argmax(dim=-1).cpu().numpy()
             
             all_predictions.extend(predictions)
             all_labels.extend(labels.cpu().numpy())
     
-    # 计算指标
+    # Compute metrics
     all_labels = np.array(all_labels)
     all_predictions = np.array(all_predictions)
     
     if task_name == "stsb":
-        # 回归任务
+        # Regression task
         pearson_corr = pearsonr(all_predictions, all_labels)[0]
         spearman_corr = spearmanr(all_predictions, all_labels)[0]
         return {
@@ -74,19 +74,19 @@ def evaluate_with_masking(model, dataloader, device, task_name, num_labels):
             "corr": (pearson_corr + spearman_corr) / 2,
         }
     elif task_name == "cola":
-        # CoLA使用Matthews相关系数
+        # CoLA uses Matthews correlation coefficient
         return {
             "matthews_correlation": matthews_corrcoef(all_labels, all_predictions),
             "accuracy": accuracy_score(all_labels, all_predictions),
         }
     elif task_name in ["mrpc", "qqp"]:
-        # MRPC和QQP同时报告准确率和F1
+        # MRPC and QQP report both accuracy and F1
         return {
             "accuracy": accuracy_score(all_labels, all_predictions),
             "f1": f1_score(all_labels, all_predictions, average="binary"),
         }
     else:
-        # 其他任务只报告准确率
+        # Other tasks only report accuracy
         return {
             "accuracy": accuracy_score(all_labels, all_predictions),
         }
@@ -126,19 +126,19 @@ lora_config = LoraConfig(
     task_type=TaskType.SEQ_CLS
 )
 
-# GLUE 任务标签数
+# Number of labels for GLUE tasks
 num_labels_map = {
     "sst2": 2,
     "cola": 2,
     "mrpc": 2,
-    "stsb": 1,  # 回归
+    "stsb": 1,  # Regression
     "qqp": 2,
     "qnli": 2,
     "rte": 2,
     "mnli": 3,
 }
 
-MAX_NUM_LABELS = 3  # 所有任务都初始化为3个标签
+MAX_NUM_LABELS = 3  # Initialize all tasks with 3 labels
 
 
 
@@ -153,38 +153,38 @@ for task in [args.glue_task]:
     os.makedirs(output_dir, exist_ok=True)
 
 
-    # 始终初始化为3个标签，与nli_training.py保持一致
+    # Always initialize with 3 labels, consistent with nli_training.py
     base_model = AutoModelForSequenceClassification.from_pretrained(
         model_name,
-        num_labels=MAX_NUM_LABELS,  # 始终使用3个标签
+        num_labels=MAX_NUM_LABELS,  # Always use 3 labels
         device_map="auto",
         load_in_4bit=True,
     )
-    # 4bit 量化下的准备与配置
+    # Preparation and configuration under 4bit quantization
     base_model.config.pad_token_id = tokenizer.pad_token_id
-    # 注意：即使对于stsb回归任务，我们也保持classification的问题类型，通过masking来处理
+    # Note: even for the stsb regression task, we keep the classification problem type and handle it via masking
     
     if args.do_train:
         base_model = prepare_model_for_kbit_training(base_model)
         base_model = get_peft_model(base_model, lora_config)
     elif args.do_test:
         base_model = PeftModel.from_pretrained(base_model, output_dir)
-
+    
     
 
-    # 训练参数设置
+    # Training hyperparameters
     learning_rate = 1e-4
     batch_size = 4
     num_epochs = 3
     weight_decay = 0.01
-    eval_steps = 1000  # 每1000步评估一次
+    eval_steps = 1000  # Evaluate every 1000 steps
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     
-    # 将模型移到设备
+    # Move model to device
     base_model = base_model.to(device)
     
     if args.do_train:
-        # 准备数据加载器
+        # Prepare dataloaders
         from torch.utils.data import DataLoader
         
         train_dataloader = DataLoader(
@@ -202,11 +202,11 @@ for task in [args.glue_task]:
             collate_fn=default_data_collator
         )
         
-        # 初始化优化器和学习率调度器
+        # Initialize optimizer and learning rate scheduler
         optimizer = AdamW(params=base_model.parameters(), lr=learning_rate, weight_decay=weight_decay)
         
         total_steps = len(train_dataloader) * num_epochs
-        warmup_steps = int(0.06 * total_steps)  # 6%的warmup步数
+        warmup_steps = int(0.06 * total_steps)  # 6% warmup steps
         
         lr_scheduler = get_linear_schedule_with_warmup(
             optimizer=optimizer,
@@ -214,18 +214,18 @@ for task in [args.glue_task]:
             num_training_steps=total_steps,
         )
         
-        # 损失函数
+        # Loss function
         if task == "stsb":
-            # 回归任务使用MSE损失
+            # Regression task uses MSE loss
             criterion = torch.nn.MSELoss()
         else:
-            # 分类任务使用交叉熵损失
+            # Classification tasks use cross-entropy loss
             criterion = CrossEntropyLoss()
         
-        # 获取当前任务需要的标签数
+        # Get the number of labels required by the current task
         task_num_labels = num_labels_map[task]
         
-        # 训练循环
+        # Training loop
         print(f"Starting training for {task}")
         print(f"Task requires {task_num_labels} labels, model initialized with {MAX_NUM_LABELS} labels")
         print(f"Total training steps: {total_steps}")
@@ -241,28 +241,28 @@ for task in [args.glue_task]:
             for batch in progress_bar:
                 global_step += 1
                 
-                # 将批次数据移到设备
+                # Move batch data to device
                 input_ids = batch["input_ids"].to(device)
                 attention_mask = batch["attention_mask"].to(device)
                 labels = batch["labels"].to(device)
                 
-                # 前向传播
+                # Forward pass
                 outputs = base_model(input_ids=input_ids, attention_mask=attention_mask)
                 logits = outputs.logits
                 
-                # Mask掉不需要的logit位置
+                # Mask out unnecessary logit positions
                 if task_num_labels < MAX_NUM_LABELS:
                     logits[:, task_num_labels:] = -1e10
                 
-                # 计算损失
+                # Compute loss
                 if task == "stsb":
-                    # 回归任务：标签需要缩放到0-5范围，logits取第一个输出
+                    # Regression task: labels need to be scaled to 0-5 range, logits take the first output
                     loss = criterion(logits[:, 0], labels.float() * 5.0)
                 else:
-                    # 分类任务：只使用有效的logits
+                    # Classification task: only use valid logits
                     loss = criterion(logits[:, :task_num_labels], labels)
                 
-                # 反向传播
+                # Backpropagation
                 loss.backward()
                 optimizer.step()
                 lr_scheduler.step()
@@ -271,19 +271,19 @@ for task in [args.glue_task]:
                 epoch_loss += loss.item()
                 progress_bar.set_postfix({"loss": loss.item()})
                 
-                # 定期评估
+                # Periodic evaluation
                 if global_step % eval_steps == 0:
                     print(f"\nEvaluating at step {global_step}...")
                     eval_results = evaluate_with_masking(
                         base_model, val_dataloader, device, task, task_num_labels
                     )
                     
-                    # 打印评估结果
+                    # Print evaluation results
                     print(f"Validation results at step {global_step}:")
                     for key, value in eval_results.items():
                         print(f"  {key}: {value:.4f}")
                     
-                    # 选择主要指标
+                    # Choose the main metric
                     if task == "stsb":
                         main_metric = eval_results.get("corr", 0)
                     elif task == "cola":
@@ -291,7 +291,7 @@ for task in [args.glue_task]:
                     else:
                         main_metric = eval_results.get("accuracy", 0)
                     
-                    # 保存最佳模型
+                    # Save the best model
                     if main_metric > best_metric:
                         best_metric = main_metric
                         base_model.save_pretrained(output_dir)
@@ -300,7 +300,7 @@ for task in [args.glue_task]:
                     
                     base_model.train()
             
-            # Epoch结束后的评估
+            # Evaluation at the end of each epoch
             print(f"\nEpoch {epoch+1} completed. Average loss: {epoch_loss/len(train_dataloader):.4f}")
             eval_results = evaluate_with_masking(
                 base_model, val_dataloader, device, task, task_num_labels
@@ -312,7 +312,7 @@ for task in [args.glue_task]:
         print(f"\nTraining completed. Best metric: {best_metric:.4f}")
     
     if args.do_test:
-        # 测试评估
+        # Test evaluation
         val_dataset_key = "validation_matched" if task == "mnli" else "validation"
         test_dataloader = DataLoader(
             dataset[val_dataset_key],

@@ -376,10 +376,10 @@ def lora_only_prefixed(sd: dict, adapter_name: str):
     out = {}
     for k, v in sd.items():
         lk = k.lower()
-        # 只收 LoRA 权重；排除头/其他
+        # Only keep LoRA weights; exclude heads and other parameters
         if ("lora" in lk) and ("score" not in lk) and ("classifier" not in lk):
-            # 确保键名形如：f"{adapter_name}.{原始键}"
-            # （你的权重通常是 base_model.model.layers....lora_A.weight 这种无前缀格式）
+            # Ensure key names are of the form f"{adapter_name}.{original_key}"
+            # (Your weights are usually in a prefix-free format like base_model.model.layers....lora_A.weight)
             out[f"{adapter_name}.{k}"] = v
     return out
 
