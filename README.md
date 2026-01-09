@@ -6,6 +6,7 @@ conda env create -f env.yml
 conda activate gra
 python ft.py
 python KnOTS/training_scripts/nli_training.py
+python download_flan.py
 python lorahub/constant.py
 ```
 
